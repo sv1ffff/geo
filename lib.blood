@@ -1,0 +1,213 @@
+namespace geo
+
+const EARTH_KM: f64 = 6371.0088
+const BASE32: str = "0123456789bcdefghjkmnpqrstuvwxyz"
+
+/// A place on the earth.
+@derive(Copy)
+pub struct Point {
+    pub lat: f64,
+    pub lon: f64,
+}
+
+pub fn Point.at(lat: f64, lon: f64) -> Point {
+    Point { lat, lon }
+}
+
+/// A rectangle on the map. `west` and `east` are longitudes, `south` and
+/// `north` are latitudes.
+@derive(Copy)
+pub struct Box {
+    pub south: f64,
+    pub west: f64,
+    pub north: f64,
+    pub east: f64,
+}
+
+pub fn Box.contains(b: Box, p: Point) -> bool {
+    p.lat >= b.south && p.lat <= b.north && p.lon >= b.west && p.lon <= b.east
+}
+
+/// How far apart two points are, in kilometres, over the sphere.
+pub fn distance_km(a: Point, b: Point) -> f64 {
+    let lat1 = radians(a.lat)
+    let lat2 = radians(b.lat)
+    let dlat = lat2 - lat1
+    let dlon = radians(b.lon - a.lon)
+    let h = square(std.f64.sin(dlat / 2.0)) + std.f64.cos(lat1) * std.f64.cos(lat2) * square(std.f64.sin(dlon / 2.0))
+    2.0 * EARTH_KM * std.f64.asin(std.f64.sqrt(h))
+}
+
+/// The same, in metres.
+pub fn distance_m(a: Point, b: Point) -> f64 {
+    distance_km(a, b) * 1000.0
+}
+
+/// The compass direction from one point to another, in degrees clockwise from
+/// north.
+pub fn bearing(a: Point, b: Point) -> f64 {
+    let lat1 = radians(a.lat)
+    let lat2 = radians(b.lat)
+    let dlon = radians(b.lon - a.lon)
+    let y = std.f64.sin(dlon) * std.f64.cos(lat2)
+    let x = std.f64.cos(lat1) * std.f64.sin(lat2) - std.f64.sin(lat1) * std.f64.cos(lat2) * std.f64.cos(dlon)
+    let degrees = std.f64.atan2(y, x) * 180.0 / 3.141592653589793
+    if degrees < 0.0 {
+        return degrees + 360.0
+    }
+    degrees
+}
+
+/// The box you would search in for anything within `radius_km` of a point.
+pub fn bounding_box(p: Point, radius_km: f64) -> Box {
+    let dlat = radius_km / 111.32
+    let cos_lat = std.f64.cos(radians(p.lat))
+    let dlon = if cos_lat < 0.000001 { 180.0 } else { radius_km / (111.32 * cos_lat) }
+    let south = clamp(p.lat - dlat, -90.0, 90.0)
+    let north = clamp(p.lat + dlat, -90.0, 90.0)
+    let west = wrap_lon(p.lon - dlon)
+    let east = wrap_lon(p.lon + dlon)
+    Box { south, west, north, east }
+}
+
+/// The geohash for a point, `precision` characters long.
+///
+/// Longer is smaller: five characters is about a city block, seven about a
+/// street, eleven about a hand's width.
+pub fn geohash(p: Point, precision: u64) -> str {
+    let lat = [-90.0f64, 90.0f64]
+    let lon = [-180.0f64, 180.0f64]
+    let out = ""
+    let chunk: u64 = 0
+    let bits: u64 = 0
+    let even = true
+    while out.len() < precision {
+        if even {
+            let mid = (lon[0] + lon[1]) / 2.0
+            if p.lon >= mid {
+                chunk = (chunk << 1) | 1
+                lon[0] = mid
+            } else {
+                chunk = chunk << 1
+                lon[1] = mid
+            }
+        } else {
+            let mid = (lat[0] + lat[1]) / 2.0
+            if p.lat >= mid {
+                chunk = (chunk << 1) | 1
+                lat[0] = mid
+            } else {
+                chunk = chunk << 1
+                lat[1] = mid
+            }
+        }
+        even = !even
+        bits += 1
+        if bits == 5 {
+            let b = BASE32.byte(chunk)
+            if b < 128 {
+                out.push_byte(b)
+            }
+            chunk = 0
+            bits = 0
+        }
+    }
+    out
+}
+
+/// The box a geohash covers.
+pub fn geohash_box(hash: str) -> Box fails { Malformed } {
+    let lat = [-90.0f64, 90.0f64]
+    let lon = [-180.0f64, 180.0f64]
+    let even = true
+    let i: u64 = 0
+    while i < hash.len() {
+        let value = value_of(hash.byte(i)) ?? 255
+        if value == 255 {
+            fail Malformed.at(hash, i, "expected a character of the geohash alphabet")
+        }
+        let bit: u64 = 0
+        while bit < 5 {
+            let on = ((value >> (4 - bit)) & 1) == 1
+            if even {
+                let mid = (lon[0] + lon[1]) / 2.0
+                if on {
+                    lon[0] = mid
+                } else {
+                    lon[1] = mid
+                }
+            } else {
+                let mid = (lat[0] + lat[1]) / 2.0
+                if on {
+                    lat[0] = mid
+                } else {
+                    lat[1] = mid
+                }
+            }
+            even = !even
+            bit += 1
+        }
+        i += 1
+    }
+    Box { south: lat[0], west: lon[0], north: lat[1], east: lon[1] }
+}
+
+/// The middle of the box a geohash covers.
+pub fn geohash_center(hash: str) -> Point fails { Malformed } {
+    let b = geohash_box(hash)?
+    Point { lat: (b.south + b.north) / 2.0, lon: (b.west + b.east) / 2.0 }
+}
+
+/// One thing wrong with a geohash someone handed you.
+pub struct Malformed {
+    pub text: str,
+    pub position: u64,
+    pub reason: str,
+}
+
+pub fn Malformed.at(text: str, position: u64, reason: str) -> Malformed {
+    Malformed { text: text.clone(), position, reason: reason.clone() }
+}
+
+pub fn Malformed.describe(m: Malformed) -> str {
+    "not a geohash: ${m.reason} at position ${std.text.show(m.position)} (in \"${m.text}\")"
+}
+
+fn value_of(b: u8) -> Option<u64> {
+    let i: u64 = 0
+    while i < 32 {
+        if BASE32.byte(i) == b {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+fn radians(degrees: f64) -> f64 {
+    degrees * 3.141592653589793 / 180.0
+}
+
+fn square(x: f64) -> f64 {
+    x * x
+}
+
+fn clamp(x: f64, low: f64, high: f64) -> f64 {
+    if x < low {
+        return low
+    }
+    if x > high {
+        return high
+    }
+    x
+}
+
+fn wrap_lon(lon: f64) -> f64 {
+    if lon < -180.0 {
+        return lon + 360.0
+    }
+    if lon > 180.0 {
+        return lon - 360.0
+    }
+    lon
+}

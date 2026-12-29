@@ -1,0 +1,22 @@
+namespace geo
+
+/// The numbers the README prints: how far two Egyptian cities are, which way
+/// one lies from the other, and the geohash of a point.
+pub fn demo() -> str {
+    let cairo = Point.at(30.0444, 31.2357)
+    let alexandria = Point.at(31.2001, 29.9187)
+    let out = ""
+    out.push("${one_decimal(distance_km(cairo, alexandria))} km")
+    out.push("\n")
+    out.push("${one_decimal(bearing(cairo, alexandria))} degrees")
+    out.push("\n")
+    out.push(geohash(cairo, 7))
+    out.push("\n")
+    out.push(geohash(cairo, 5))
+    out
+}
+
+fn one_decimal(value: f64) -> str {
+    let scaled = (value * 10.0).round()
+    std.text.show(scaled / 10.0)
+}

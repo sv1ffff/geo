@@ -1,0 +1,88 @@
+namespace geo
+
+fn close(a: f64, b: f64, tolerance: f64) -> bool {
+    let diff = a - b
+    if diff < 0.0 {
+        diff = -diff
+    }
+    diff <= tolerance
+}
+
+fn cairo() -> Point {
+    Point.at(30.0444, 31.2357)
+}
+
+fn alexandria() -> Point {
+    Point.at(31.2001, 29.9187)
+}
+
+test "cairo to alexandria is about 180 kilometres" {
+    let km = distance_km(cairo(), alexandria())
+    assert close(km, 179.985, 0.01)
+    assert close(distance_m(cairo(), alexandria()), 179985.0, 10.0)
+}
+
+test "a short hop is measured the same way" {
+    let giza = Point.at(30.0131, 31.2089)
+    assert close(distance_km(cairo(), giza), 4.332, 0.01)
+}
+
+test "the distance to itself is zero" {
+    assert distance_km(cairo(), cairo()) == 0.0
+}
+
+test "the bearing points the right way" {
+    assert close(bearing(cairo(), alexandria()), 315.89, 0.05)
+    let north = Point.at(30.1444, 31.2357)
+    assert close(bearing(cairo(), north), 0.0, 0.5)
+    let south = Point.at(29.9444, 31.2357)
+    assert close(bearing(cairo(), south), 180.0, 0.5)
+}
+
+test "a geohash is the one the reference gives" {
+    assert geohash(Point.at(57.64911, 10.40744), 11) == "u4pruydqqvj"
+    assert geohash(cairo(), 5) == "stq4y"
+    assert geohash(cairo(), 11) == "stq4yv3jkd4"
+}
+
+test "a geohash box holds the point it came from" {
+    let box = geohash_box("stq4y") ?? Box { south: 0.0, west: 0.0, north: 0.0, east: 0.0 }
+    assert Box.contains(box, cairo())
+    assert box.south < 30.0444
+    assert box.north > 30.0444
+    assert box.west < 31.2357
+    assert box.east > 31.2357
+}
+
+test "a longer geohash is a smaller box" {
+    let wide = geohash_box("stq4y") ?? Box { south: 0.0, west: 0.0, north: 0.0, east: 0.0 }
+    let tight = geohash_box("stq4yv3jkd4") ?? Box { south: 0.0, west: 0.0, north: 0.0, east: 0.0 }
+    assert tight.north - tight.south < wide.north - wide.south
+    assert tight.east - tight.west < wide.east - wide.west
+}
+
+test "the middle of a geohash box is near the point" {
+    let middle = geohash_center("stq4yv3jkd4") ?? Point.at(0.0, 0.0)
+    assert close(middle.lat, 30.0444, 0.0005)
+    assert close(middle.lon, 31.2357, 0.0005)
+}
+
+test "a bounding box holds the points near enough" {
+    let box = bounding_box(cairo(), 5.0)
+    assert Box.contains(box, cairo())
+    let giza = Point.at(30.0131, 31.2089)
+    assert Box.contains(box, giza)
+    assert !Box.contains(box, alexandria())
+    assert box.south < box.north
+}
+
+test "a bad geohash says where it went wrong" {
+    let outcome: Result<Box, Malformed> = try geohash_box("stq4!")
+    if outcome is .Err(bad) {
+        assert bad.position == 4
+        assert bad.reason == "expected a character of the geohash alphabet"
+        assert Malformed.describe(bad) == "not a geohash: expected a character of the geohash alphabet at position 4 (in \"stq4!\")"
+        return
+    }
+    assert false
+}
