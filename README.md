@@ -1,5 +1,7 @@
 # geo
 
+[![BloodPkg](https://bloodpkg.org/badge/sv1ffff/geo.svg)](https://bloodpkg.org/pkg/sv1ffff/geo/)
+
 Distances, bearings and geohashes for points on the earth.
 
 ```
